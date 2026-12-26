@@ -47,7 +47,8 @@ test('linhas grandes demais são recusadas; Lotomania aceita 100 como 00', () =>
 });
 
 test('qui-quadrado considera o sorteio sem reposição', () => {
-  const a = analisar(L.lotofacil, historico('lotofacil'));
+  // recorte fixo: o histórico cresce todo dia
+  const a = analisar(L.lotofacil, historico('lotofacil').filter((s) => s.concurso <= 3863));
   assert.ok(a.pValor < 0.01, `p=${a.pValor}`);
 });
 

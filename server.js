@@ -220,7 +220,7 @@ async function estatico(req, res, url) {
   let p = decodeURIComponent(url.pathname);
   if (p === '/') p = '/index.html';
   const arquivo = path.normalize(path.join(PUBLIC, p));
-  if (!arquivo.startsWith(PUBLIC)) return enviarJSON(res, 403, { erro: 'proibido' });
+  if (!arquivo.startsWith(PUBLIC + path.sep)) return enviarJSON(res, 403, { erro: 'proibido' });
   try {
     const buf = await fs.readFile(arquivo);
     res.writeHead(200, { 'Content-Type': MIME[path.extname(arquivo)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
@@ -231,7 +231,7 @@ async function estatico(req, res, url) {
 }
 
 const servidor = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  const url = new URL(req.url, 'http://localhost'); // o cabeçalho Host pode vir malformado
   const partes = url.pathname.split('/').filter(Boolean);
   try {
     if (partes[0] !== 'api') return await estatico(req, res, url);

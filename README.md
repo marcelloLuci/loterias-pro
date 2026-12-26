@@ -17,12 +17,13 @@ Na primeira execução o servidor baixa o histórico completo de todas as modali
 A pasta `public/` é um app completo que funciona sem servidor: vem com o histórico embutido (`public/dados`),
 busca os resultados novos direto na API da Caixa e funciona offline depois do primeiro uso.
 
-1. Hospede a pasta `public/` (ou o arquivo `dist/loterias-pro-app.zip`) em qualquer endereço **HTTPS**
+1. Hospede a pasta `public/` em qualquer endereço **HTTPS**
    (Netlify, GitHub Pages, Cloudflare Pages…).
 2. Abra o endereço no Chrome do Android e toque em **📲 Instalar app** (ou ⋮ → *Instalar app*).
 3. Para gerar um APK/Play Store, informe o endereço em https://www.pwabuilder.com.
 
-Para atualizar o histórico embutido: rode `node server.js` e depois `npm run exportar`.
+O histórico embutido se atualiza sozinho: o GitHub Actions (`.github/workflows/atualizar.yml`) roda todo dia,
+acrescenta os concursos novos e republica o site. Para fazer à mão: `npm run atualizar`.
 
 Para rodar os testes: `npm test` (Node 19+).
 
@@ -44,7 +45,7 @@ Dia de Sorte, Timemania, Dupla Sena, +Milionária). Na Mega-Sena a quadra é rar
 | Gerador | 7 estratégias, dezenas fixas e excluídas, filtros de equilíbrio, diversidade entre jogos, índice de popularidade, custo, backtest comparado com jogos aleatórios, exportação |
 | Fechamento | Desdobramento guloso com garantia matemática ("se X sorteadas estiverem no grupo, ao menos um jogo faz X") |
 | Conferidor | Cola jogos em texto livre e confere contra qualquer concurso ou contra todo o histórico |
-| Meus jogos | Jogos salvos no navegador, conferidos automaticamente quando sai o resultado do concurso deles |
+| Meus jogos | Jogos salvos no navegador, conferidos automaticamente quando sai o resultado do concurso deles, com backup e restauração |
 | Notícias | Notícias e palpites agregados do Google Notícias |
 
 ## Fontes de dados

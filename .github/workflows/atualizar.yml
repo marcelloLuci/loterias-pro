@@ -1,0 +1,37 @@
+# Atualiza o histórico embutido e republica o site
+name: Atualizar histórico
+
+on:
+  schedule:
+    - cron: '17 5 * * *'    # todo dia às 02h17 de Brasília (depois dos sorteios das 21h)
+    - cron: '17 16 * * 0'   # domingo às 13h17 (depois dos sorteios das 11h)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: atualizar-historico
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run atualizar
+      - run: npm test
+      - name: Salvar e publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --quiet public/dados && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Atualiza o histórico dos sorteios" public/dados
+          git push
+          # um push feito pelo próprio Actions não dispara o "Publicar site"
+          gh workflow run pages.yml --ref main

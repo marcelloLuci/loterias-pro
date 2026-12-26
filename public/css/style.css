@@ -120,8 +120,9 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 .volante .cel {
   aspect-ratio: 1; border-radius: 8px; display: grid; place-items: center; font-weight: 700; font-size: 13px;
   border: 1px solid var(--borda); background: var(--painel2); cursor: pointer; user-select: none; position: relative;
-  font-variant-numeric: tabular-nums; min-width: 0;
+  font-variant-numeric: tabular-nums; min-width: 0; padding: 0;
 }
+:focus-visible { outline: 3px solid var(--c); outline-offset: 2px; }
 .volante .cel small { position: absolute; bottom: 1px; font-size: 9px; font-weight: 500; opacity: .75; }
 .volante .cel.fixa { background: var(--ok); color: #fff; border-color: var(--ok); }
 .volante .cel.excl { background: var(--erro); color: #fff; border-color: var(--erro); text-decoration: line-through; }

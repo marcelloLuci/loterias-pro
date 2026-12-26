@@ -1,6 +1,7 @@
 import { LOTERIAS, comb, custoAposta, chancePremioMaximo, dataSorteio, pad } from './config.js';
 import { analisar, chaveExtra, nomeExtra } from './stats.js';
 import { parseJogos, conferirJogo } from './conferir.js';
+import { montarBackup, lerBackup, juntar } from './backup.js';
 import { ESTRATEGIAS, gerarJogos, fechamento, backtest, baselineAleatorio, avaliarFiltros, popularidade } from './generator.js';
 import { planos, dividirIgual, probAposta } from './budget.js';
 import { otimizarCobertura } from './cobertura.js';
@@ -233,11 +234,11 @@ async function render() {
 function renderPainel(main) {
   const cards = Object.values(LOTERIAS).map((l) => {
     const u = S.ultimos[l.id];
-    if (!u) return `<div class="cartao card-lot" style="--c:${l.cor}" data-ir="${l.id}"><h3>${l.nome}</h3><p class="fraco">carregando…</p></div>`;
+    if (!u) return `<div class="cartao card-lot" tabindex="0" role="button" style="--c:${l.cor}" data-ir="${l.id}"><h3>${l.nome}</h3><p class="fraco">carregando…</p></div>`;
     const s = u.sorteio, m = u.meta || {};
     const alvo = u.offline ? null : dataSorteio(m.dataProximoConcurso);
     const dez = l.colunasSS ? s.dezenas.map((d) => `<span class="bola p">${d}</span>`).join('') : bolas(s.dezenas, { peq: s.dezenas.length > 7 });
-    return `<div class="cartao card-lot" style="--c:${l.cor}" data-ir="${l.id}">
+    return `<div class="cartao card-lot" tabindex="0" role="button" style="--c:${l.cor}" data-ir="${l.id}">
       <div class="cabeca"><h3>${l.nome}</h3>${s.acumulou ? '<span class="etiqueta acum">Acumulou</span>' : '<span class="etiqueta saiu">Teve ganhador</span>'}</div>
       <div class="fraco">Concurso ${s.concurso} · ${esc(s.data)}${u.offline ? ' · <b>dados salvos</b>' : ''}</div>
       <div class="bolas" style="margin-top:8px">${dez}</div>
@@ -253,6 +254,7 @@ function renderPainel(main) {
 
   const maiores = Object.values(LOTERIAS).map((l) => ({ l, v: S.ultimos[l.id]?.meta?.valorEstimadoProximoConcurso || 0 })).sort((a, b) => b.v - a.v);
   const top = maiores[0];
+  const focado = document.activeElement?.closest?.('.card-lot')?.dataset.ir;
   main.innerHTML = `
     <div class="titulo-secao"><h1>Painel ao vivo</h1><p>Resultados oficiais da Caixa, atualizados automaticamente a cada minuto.</p></div>
     ${top?.v ? `<div class="cartao" style="--c:${top.l.cor};margin-bottom:16px;border-left:6px solid var(--c)">
@@ -265,6 +267,12 @@ function renderPainel(main) {
     e.stopPropagation();
     irPara('gerador', el.dataset.ir);
   }));
+  main.querySelectorAll('.card-lot').forEach((el) => el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    irPara('gerador', el.dataset.ir);
+  }));
+  if (focado) main.querySelector(`.card-lot[data-ir="${focado}"]`)?.focus({ preventScroll: true });
 }
 
 setInterval(() => {
@@ -427,9 +435,13 @@ function volanteMarcavel(cfg, a, marcas, modo) {
   const u = a.universo;
   return `<div class="volante" style="--cols:${cfg.colunas}">${u.map((n) => {
     const m = modo === 'grupo' ? (marcas.has(n) ? 'sel' : '') : (marcas.get(n) || '');
-    return `<div class="cel ${m}" data-n="${n}" title="${pad(n)} · ${a.freq[n]}x · atraso ${a.atraso[n]}">${pad(n)}<small>${a.atraso[n]}</small></div>`;
+    const estado = { fixa: ', fixa', excl: ', excluída', sel: ', no grupo' }[m] || '';
+    return `<button type="button" class="cel ${m}" data-n="${n}" aria-pressed="${!!m}" aria-label="Dezena ${pad(n)}${estado}" title="${pad(n)} · ${a.freq[n]}x · atraso ${a.atraso[n]}">${pad(n)}<small>${a.atraso[n]}</small></button>`;
   }).join('')}</div>`;
 }
+
+// o volante é redesenhado a cada clique: devolve o foco para quem usa teclado
+const focarDezena = (volante, n) => $(`${volante} [data-n="${n}"]`)?.focus({ preventScroll: true });
 
 function custoJogo(cfg, jogo) {
   if (cfg.colunasSS) return custoAposta(cfg, jogo.colunas.reduce((p, c) => p * c.length, 1));
@@ -531,6 +543,7 @@ function renderGerador(main, cfg) {
     const atual = S.marcas.get(n);
     if (!atual) S.marcas.set(n, 'fixa'); else if (atual === 'fixa') S.marcas.set(n, 'excl'); else S.marcas.delete(n);
     renderGerador(main, cfg);
+    focarDezena('#g-vol', n);
   });
   $('#g-limpar')?.addEventListener('click', () => { S.marcas.clear(); renderGerador(main, cfg); });
 
@@ -703,6 +716,7 @@ function renderFechamento(main, cfg) {
     const n = Number(c.dataset.n);
     if (S.grupo.has(n)) S.grupo.delete(n); else if (S.grupo.size < Math.min(30, cfg.max - cfg.min + 1)) S.grupo.add(n); else toast('Máximo de 30 dezenas no grupo');
     renderFechamento(main, cfg);
+    focarDezena('#f-vol', n);
   });
   $('#f-limpar').onclick = () => { S.grupo.clear(); renderFechamento(main, cfg); };
   $('#f-auto').onclick = () => {
@@ -798,6 +812,12 @@ function renderMeus(main, cfg) {
       <div class="cabeca"><h2>${meus.length} jogo(s)</h2>
         <div class="botoes">${meus.length ? `<button class="btn peq" id="m-copiar">📋 Copiar</button><button class="btn peq" id="m-csv">⬇ CSV</button><button class="btn peq" id="m-apagar">🗑 Apagar todos</button>` : ''}
         <a class="btn peq prim" href="https://www.loteriasonline.caixa.gov.br" target="_blank" rel="noopener">Apostar na Caixa ↗</a></div></div>
+      <div class="botoes noprint" style="margin-bottom:8px">
+        <button class="btn peq" id="m-backup">💾 Fazer backup</button>
+        <button class="btn peq" id="m-restaurar">📂 Restaurar backup</button>
+        <input type="file" id="m-arquivo" accept=".json,application/json" hidden>
+        <span class="fraco">O backup inclui os jogos de todas as loterias.</span>
+      </div>
       ${meus.length ? meus.map((j, i) => {
         const alvo = j.concurso ? sorteios.find((s) => s.concurso === j.concurso) : null;
         const s = alvo || ult;
@@ -809,6 +829,26 @@ function renderMeus(main, cfg) {
       }).join('') : '<p class="fraco">Nenhum jogo salvo ainda. Gere jogos no Gerador ou Fechamento e clique em “Salvar”.</p>'}
     </div>`;
   main.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { meus.splice(Number(b.dataset.del), 1); gravarStore(`meus:${S.lot}`, meus); renderMeus(main, cfg); });
+  $('#m-backup').onclick = () => {
+    const b = montarBackup((lot) => lerStore(`meus:${lot}`, []));
+    if (!Object.keys(b.jogos).length) return toast('Nenhum jogo salvo para guardar');
+    baixar(`loterias-pro-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(b), 'application/json');
+  };
+  $('#m-restaurar').onclick = () => $('#m-arquivo').click();
+  $('#m-arquivo').onchange = async (e) => {
+    const arquivo = e.target.files[0];
+    if (!arquivo) return;
+    try {
+      let total = 0;
+      for (const [lot, jogos] of Object.entries(lerBackup(await arquivo.text()))) {
+        const r = juntar(lerStore(`meus:${lot}`, []), jogos);
+        gravarStore(`meus:${lot}`, r.lista);
+        total += r.adicionados;
+      }
+      toast(total ? `${total} jogo(s) restaurados` : 'Nenhum jogo novo no arquivo');
+      renderMeus(main, cfg);
+    } catch (err) { toast(err.message); }
+  };
   $('#m-apagar')?.addEventListener('click', () => { if (confirm('Apagar todos os jogos salvos desta modalidade?')) { gravarStore(`meus:${S.lot}`, []); renderMeus(main, cfg); } });
   $('#m-copiar')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(textoJogos(cfg, meus)); toast('Copiado!'); } catch { toast('Não foi possível copiar'); } });
   $('#m-csv')?.addEventListener('click', () => baixar(`${cfg.id}-meus-jogos.csv`, `jogo,dezenas,concurso\n${meus.map((j, i) => `${i + 1},${cfg.colunasSS ? j.colunas.map((c) => c.join('/')).join(';') : j.dezenas.map(pad).join(';')},${j.concurso || ''}`).join('\n')}`));
@@ -998,9 +1038,11 @@ function renderOrcResultado() {
 
 // ===================================================================== NOTÍCIAS
 async function renderNoticias(main, cfg) {
+  const token = renderToken;
   main.innerHTML = `<div class="titulo-secao"><h1>Notícias e palpites · ${cfg.nome}</h1><p>Agregado automaticamente da internet (Google Notícias).</p></div><div class="carregando">Buscando notícias…</div>`;
   try {
     const itens = await obterNoticias(S.lot);
+    if (token !== renderToken) return;
     const busca = `https://news.google.com/search?q=${encodeURIComponent(cfg.nome + ' palpites')}&hl=pt-BR&gl=BR&ceid=BR:pt-419`;
     main.innerHTML = `<div class="titulo-secao"><h1>Notícias e palpites · ${cfg.nome}</h1><p>Agregado automaticamente da internet (Google Notícias).</p></div>
       <div class="grade g2">
@@ -1012,6 +1054,7 @@ async function renderNoticias(main, cfg) {
       </div>`;
     $('#n-ger').onclick = () => irPara('gerador');
   } catch (e) {
+    if (token !== renderToken) return;
     main.innerHTML = `<div class="cartao"><p class="alerta">Não foi possível buscar notícias: ${esc(e.message)}</p></div>`;
   }
 }

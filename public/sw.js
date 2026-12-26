@@ -2,7 +2,7 @@
 const VERSAO = 'lp-v3';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/app.js', 'js/config.js', 'js/stats.js', 'js/generator.js', 'js/budget.js', 'js/data.js', 'js/normaliza.js', 'js/cobertura.js', 'js/conferir.js',
+  'js/app.js', 'js/config.js', 'js/stats.js', 'js/generator.js', 'js/budget.js', 'js/data.js', 'js/normaliza.js', 'js/cobertura.js', 'js/conferir.js', 'js/backup.js',
   'icons/icon-192.png', 'icons/icon-512.png',
 ];
 const DADOS = 'lp-dados';
