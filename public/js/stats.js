@@ -114,7 +114,11 @@ export function analisar(cfg, todos, janela = 0) {
     z[n] = (freq[n] - esperado) / dp;
     qui2 += esperado ? ((freq[n] - esperado) ** 2) / esperado : 0;
   });
+  // as dezenas de um concurso saem sem reposição, o que reduz a variância: sem essa
+  // correção o qui-quadrado fica subestimado (2,4x na Lotofácil) e o p-valor, inflado.
+  qui2 *= (universo.length - 1) / (universo.length - cfg.sorteadas);
   const pValor = pValorQui2(qui2, universo.length - 1);
+  const maiorDesvio = esperado ? Math.max(...universo.map((n) => Math.abs(freq[n] - esperado))) / esperado : 0;
 
   const somaOrd = [...dist.soma].sort((a, b) => a - b);
   const faixaCentral = (hist, cobertura = 0.8) => {
@@ -141,7 +145,7 @@ export function analisar(cfg, todos, janela = 0) {
   const ultimo = sorteios[sorteios.length - 1];
   return {
     tipo: 'padrao', N, concursos: sorteios.length, universo, freq, atraso, atrasoMax, quente10, quente30,
-    esperado, z, qui2, pValor, topPares, dist, ultimo,
+    esperado, z, qui2, pValor, maiorDesvio, topPares, dist, ultimo,
     faixas: {
       soma: [Math.round(percentil(somaOrd, 0.1)), Math.round(percentil(somaOrd, 0.9))],
       pares: faixaCentral(dist.pares),
@@ -168,16 +172,30 @@ function analisarTrevos(cfg, sorteios) {
   return { freq, atraso };
 }
 
+/** A Caixa escreve o mesmo time de várias formas ("SÃO PAULO/SP", "SAO PAULO       /SP"). */
+export function chaveExtra(nome) {
+  return String(nome ?? '').normalize('NFD').replace(/[\u0300-\u036f]|\s/g, '').toUpperCase();
+}
+
+export function nomeExtra(nome) {
+  return String(nome ?? '').replace(/\s+/g, ' ').replace(/ ?\/ ?/g, '/').trim();
+}
+
 function analisarExtra(cfg, sorteios) {
   const campo = cfg.extra === 'time' ? 'time' : 'mes';
-  const freq = new Map(), ultima = new Map();
+  const grupos = new Map();
+  const acentos = (s) => s.normalize('NFD').length - s.length;
   sorteios.forEach((s, i) => {
-    const v = s[campo];
-    if (!v) return;
-    freq.set(v, (freq.get(v) || 0) + 1);
-    ultima.set(v, i);
+    if (!s[campo]) return;
+    const nome = nomeExtra(s[campo]);
+    const k = chaveExtra(nome);
+    const g = grupos.get(k) || { nome, vezes: 0, ultima: i };
+    if (acentos(nome) > acentos(g.nome)) g.nome = nome;
+    g.vezes++;
+    g.ultima = i;
+    grupos.set(k, g);
   });
-  return [...freq.entries()].map(([nome, vezes]) => ({ nome, vezes, atraso: sorteios.length - 1 - ultima.get(nome) }))
+  return [...grupos.values()].map(({ nome, vezes, ultima }) => ({ nome, vezes, atraso: sorteios.length - 1 - ultima }))
     .sort((a, b) => b.vezes - a.vezes);
 }
 

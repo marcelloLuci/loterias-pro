@@ -6,7 +6,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "exportar": "node tools/exportar-dados.mjs"
+    "exportar": "node tools/exportar-dados.mjs",
+    "test": "node --test",
+    "atualizar": "node tools/atualizar-dados.mjs"
   },
   "engines": {
     "node": ">=18"

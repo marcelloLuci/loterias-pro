@@ -120,8 +120,9 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 .volante .cel {
   aspect-ratio: 1; border-radius: 8px; display: grid; place-items: center; font-weight: 700; font-size: 13px;
   border: 1px solid var(--borda); background: var(--painel2); cursor: pointer; user-select: none; position: relative;
-  font-variant-numeric: tabular-nums; min-width: 0;
+  font-variant-numeric: tabular-nums; min-width: 0; padding: 0;
 }
+:focus-visible { outline: 3px solid var(--c); outline-offset: 2px; }
 .volante .cel small { position: absolute; bottom: 1px; font-size: 9px; font-weight: 500; opacity: .75; }
 .volante .cel.fixa { background: var(--ok); color: #fff; border-color: var(--ok); }
 .volante .cel.excl { background: var(--erro); color: #fff; border-color: var(--erro); text-decoration: line-through; }
@@ -171,7 +172,7 @@ textarea { min-height: 140px; font-family: ui-monospace, Consolas, monospace; fo
 .grafico .eixo { stroke: var(--borda); }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 .kpi { background: var(--painel2); border-radius: 10px; padding: 12px; }
-.kpi b { display: block; font-size: 22px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.kpi b { display: block; overflow-wrap: anywhere; font-size: 22px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .kpi span { font-size: 12px; color: var(--suave); }
 .alerta { border-left: 4px solid var(--aviso); background: color-mix(in srgb, var(--aviso) 10%, transparent); padding: 10px 14px; border-radius: 8px; font-size: 14px; }
 .alerta.ok { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }

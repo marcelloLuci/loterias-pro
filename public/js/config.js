@@ -5,17 +5,17 @@ export const LOTERIAS = {
   megasena: {
     id: 'megasena', nome: 'Mega-Sena', cor: '#209869',
     min: 1, max: 60, sorteadas: 6, apostaMin: 6, apostaMax: 20, precoBase: 6.0,
-    faixas: [6, 5, 4], colunas: 10, dias: 'Ter · Qui · Sáb',
+    faixas: [6, 5, 4], colunas: 10, dias: 'Ter · Qui · Dom',
   },
   lotofacil: {
     id: 'lotofacil', nome: 'Lotofácil', cor: '#930089',
     min: 1, max: 25, sorteadas: 15, apostaMin: 15, apostaMax: 20, precoBase: 3.5,
-    faixas: [15, 14, 13, 12, 11], colunas: 5, dias: 'Seg a Sáb',
+    faixas: [15, 14, 13, 12, 11], colunas: 5, dias: 'Seg a Sex · Dom',
   },
   quina: {
     id: 'quina', nome: 'Quina', cor: '#260085',
     min: 1, max: 80, sorteadas: 5, apostaMin: 5, apostaMax: 15, precoBase: 3.0,
-    faixas: [5, 4, 3, 2], colunas: 10, dias: 'Seg a Sáb',
+    faixas: [5, 4, 3, 2], colunas: 10, dias: 'Seg a Sex · Dom',
   },
   lotomania: {
     id: 'lotomania', nome: 'Lotomania', cor: '#f78100',
@@ -30,12 +30,12 @@ export const LOTERIAS = {
   timemania: {
     id: 'timemania', nome: 'Timemania', cor: '#00a33a',
     min: 1, max: 80, sorteadas: 7, apostaMin: 10, apostaMax: 10, precoBase: 3.5, precoFixo: true,
-    faixas: [7, 6, 5, 4, 3], colunas: 10, extra: 'time', dias: 'Ter · Qui · Sáb',
+    faixas: [7, 6, 5, 4, 3], colunas: 10, extra: 'time', dias: 'Ter · Qui · Dom',
   },
   diadesorte: {
     id: 'diadesorte', nome: 'Dia de Sorte', cor: '#cb852b',
     min: 1, max: 31, sorteadas: 7, apostaMin: 7, apostaMax: 15, precoBase: 2.5,
-    faixas: [7, 6, 5, 4], colunas: 7, extra: 'mes', dias: 'Ter · Qui · Sáb',
+    faixas: [7, 6, 5, 4], colunas: 7, extra: 'mes', dias: 'Seg a Sex · Dom',
   },
   supersete: {
     id: 'supersete', nome: 'Super Sete', cor: '#6b9a1f',
@@ -46,12 +46,20 @@ export const LOTERIAS = {
     id: 'maismilionaria', nome: '+Milionária', cor: '#2e3078',
     min: 1, max: 50, sorteadas: 6, apostaMin: 6, apostaMax: 12, precoBase: 6.0,
     trevos: { min: 1, max: 6, sorteados: 2, apostaMin: 2, apostaMax: 6 },
-    faixas: [6, 5, 4, 3, 2], colunas: 10, dias: 'Qua · Sáb',
+    faixas: [6, 5, 4, 3, 2], colunas: 10, dias: 'Qua · Sex · Dom',
   },
 };
 
 export const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho',
   'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+
+/** "dd/mm/aaaa" → momento do sorteio: 21h de Brasília; aos domingos, 11h. */
+export function dataSorteio(str) {
+  if (!str) return null;
+  const [d, m, a] = str.split('/').map(Number);
+  const domingo = new Date(Date.UTC(a, m - 1, d)).getUTCDay() === 0;
+  return new Date(Date.UTC(a, m - 1, d, (domingo ? 11 : 21) + 3)); // Brasília = UTC−3
+}
 
 export function comb(n, k) {
   if (k < 0 || k > n) return 0;

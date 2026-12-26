@@ -1,9 +1,11 @@
-import { LOTERIAS, MESES, comb, custoAposta, chancePremioMaximo, pad } from './config.js';
-import { analisar, acertos, acertosTrevos, conjuntos } from './stats.js';
+import { LOTERIAS, comb, custoAposta, chancePremioMaximo, dataSorteio, pad } from './config.js';
+import { analisar, chaveExtra, nomeExtra } from './stats.js';
+import { parseJogos, conferirJogo } from './conferir.js';
+import { montarBackup, lerBackup, juntar } from './backup.js';
 import { ESTRATEGIAS, gerarJogos, fechamento, backtest, baselineAleatorio, avaliarFiltros, popularidade } from './generator.js';
 import { planos, dividirIgual, probAposta } from './budget.js';
 import { otimizarCobertura } from './cobertura.js';
-import { obterHistorico, obterUltimo, obterNoticias } from './data.js';
+import { obterHistorico, obterUltimo, obterConcurso, obterNoticias } from './data.js';
 
 // ===================================================================== estado
 const S = {
@@ -46,13 +48,6 @@ function toast(msg) {
 }
 
 
-function dataSorteio(str) {
-  // "dd/mm/aaaa" → Date às 20h de Brasília
-  if (!str) return null;
-  const [d, m, a] = str.split('/').map(Number);
-  return new Date(Date.UTC(a, m - 1, d, 23, 0, 0));
-}
-
 function contagem(alvo) {
   const ms = alvo - Date.now();
   if (ms <= 0) return 'sorteio em andamento / apurando';
@@ -69,11 +64,23 @@ function bolasJogo(cfg, jogo, sorteio) {
   if (cfg.colunasSS) {
     return `<div class="ss-colunas">${jogo.colunas.map((c, i) => `<div><b>C${i + 1}</b>${c.map((d) => `<span class="bola p ${sorteio && sorteio.dezenas[i] === d ? 'acerto' : ''}">${d}</span>`).join('')}</div>`).join('')}</div>`;
   }
-  const acert = sorteio ? [...sorteio.dezenas, ...(cfg.duplo ? sorteio.dezenas2 || [] : [])] : null;
-  let h = `<div class="bolas">${bolas(jogo.dezenas, { acertou: acert, peq: jogo.dezenas.length > 15 })}</div>`;
+  const linha = (acertou) => `<div class="bolas">${bolas(jogo.dezenas, { acertou, peq: jogo.dezenas.length > 15 })}</div>`;
+  // Dupla Sena: uma linha por sorteio, para não misturar os acertos dos dois
+  let h = cfg.duplo && sorteio?.dezenas2
+    ? `<div>${[sorteio.dezenas, sorteio.dezenas2].map((d, i) => `<div style="display:flex;gap:6px;align-items:center;margin:3px 0"><small class="fraco">${i + 1}º</small>${linha(d)}</div>`).join('')}</div>`
+    : linha(sorteio?.dezenas);
   if (jogo.trevos) h += `<div class="bolas">${bolas(jogo.trevos, { trevos: true, peq: true, acertou: sorteio?.trevos })}</div>`;
-  if (jogo.extra) h += `<span class="selo">${cfg.extra === 'time' ? '⚽' : '📅'} ${esc(jogo.extra)}</span>`;
+  if (jogo.extra) {
+    const sorteado = sorteio && sorteio[cfg.extra === 'time' ? 'time' : 'mes'];
+    const acertou = sorteado && chaveExtra(sorteado) === chaveExtra(jogo.extra);
+    h += `<span class="selo ${acertou ? 'ok' : ''}">${cfg.extra === 'time' ? '⚽' : '📅'} ${esc(nomeExtra(jogo.extra))}${acertou ? ' ✔' : ''}</span>`;
+  }
   return h;
+}
+
+function resumoAcertos(cfg, r) {
+  const hits = r.sorteios.length > 1 ? r.sorteios.map((s, i) => `${i + 1}º: ${s.acertos}`).join(' · ') : r.sorteios[0].acertos;
+  return `${hits} acertos${r.trevos != null ? ` + ${r.trevos} trevo(s)` : ''}`;
 }
 
 // ===================================================================== dados
@@ -105,7 +112,10 @@ async function atualizarUltimos() {
     try {
       const u = await obterUltimo(lot);
       const antes = S.ultimos[lot]?.sorteio?.concurso;
+      // sem rede o pacote embutido só entra se não houver nada mais novo na tela
+      if (u.offline && antes >= u.sorteio.concurso) return;
       S.ultimos[lot] = u;
+      if (u.offline) return;
       okCount++;
       if (antes && u.sorteio.concurso > antes) {
         toast(`🎉 Novo resultado: ${LOTERIAS[lot].nome} concurso ${u.sorteio.concurso}`);
@@ -116,7 +126,7 @@ async function atualizarUltimos() {
   const st = $('#status-fonte');
   st.innerHTML = okCount
     ? `<span class="ponto vivo"></span> ao vivo · Caixa · ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
-    : '<span class="ponto falha"></span> sem conexão com a Caixa';
+    : '<span class="ponto falha"></span> sem conexão com a Caixa · dados salvos';
   if (S.secao === 'painel') render();
 }
 
@@ -172,7 +182,7 @@ function renderSeletor() {
 function irPara(secao, lot) {
   if (lot && lot !== S.lot) {
     S.lot = lot; gravarStore('lot', lot);
-    S.gerados = []; S.coberturaInfo = null; S.marcas.clear(); S.grupo.clear(); S.concursoVer = null; S.conferirConcurso = null;
+    S.gerados = []; S.fechados = null; S.coberturaInfo = null; S.marcas.clear(); S.grupo.clear(); S.concursoVer = null; S.conferirConcurso = null;
   }
   S.secao = secao;
   document.querySelectorAll('#secoes button').forEach((b) => b.classList.toggle('ativo', b.dataset.secao === secao));
@@ -224,17 +234,17 @@ async function render() {
 function renderPainel(main) {
   const cards = Object.values(LOTERIAS).map((l) => {
     const u = S.ultimos[l.id];
-    if (!u) return `<div class="cartao card-lot" style="--c:${l.cor}" data-ir="${l.id}"><h3>${l.nome}</h3><p class="fraco">carregando…</p></div>`;
+    if (!u) return `<div class="cartao card-lot" tabindex="0" role="button" style="--c:${l.cor}" data-ir="${l.id}"><h3>${l.nome}</h3><p class="fraco">carregando…</p></div>`;
     const s = u.sorteio, m = u.meta || {};
-    const alvo = dataSorteio(m.dataProximoConcurso);
+    const alvo = u.offline ? null : dataSorteio(m.dataProximoConcurso);
     const dez = l.colunasSS ? s.dezenas.map((d) => `<span class="bola p">${d}</span>`).join('') : bolas(s.dezenas, { peq: s.dezenas.length > 7 });
-    return `<div class="cartao card-lot" style="--c:${l.cor}" data-ir="${l.id}">
+    return `<div class="cartao card-lot" tabindex="0" role="button" style="--c:${l.cor}" data-ir="${l.id}">
       <div class="cabeca"><h3>${l.nome}</h3>${s.acumulou ? '<span class="etiqueta acum">Acumulou</span>' : '<span class="etiqueta saiu">Teve ganhador</span>'}</div>
-      <div class="fraco">Concurso ${s.concurso} · ${esc(s.data)}</div>
+      <div class="fraco">Concurso ${s.concurso} · ${esc(s.data)}${u.offline ? ' · <b>dados salvos</b>' : ''}</div>
       <div class="bolas" style="margin-top:8px">${dez}</div>
       ${s.dezenas2 ? `<div class="bolas" style="margin-top:6px">${bolas(s.dezenas2, { peq: true })}</div>` : ''}
       ${s.trevos ? `<div class="bolas" style="margin-top:6px">${bolas(s.trevos, { peq: true, trevos: true })}</div>` : ''}
-      ${s.time || s.mes ? `<div class="fraco" style="margin-top:6px">${s.time ? '⚽ ' + esc(s.time) : '📅 ' + esc(s.mes)}</div>` : ''}
+      ${s.time || s.mes ? `<div class="fraco" style="margin-top:6px">${s.time ? '⚽ ' + esc(nomeExtra(s.time)) : '📅 ' + esc(s.mes)}</div>` : ''}
       <div class="premio">${brlCurto(m.valorEstimadoProximoConcurso)}</div>
       <div class="fraco">Estimativa do concurso ${m.proximoConcurso ?? '—'} · ${esc(m.dataProximoConcurso || '')}</div>
       ${alvo ? `<div class="contagem" data-alvo="${alvo.getTime()}">${contagem(alvo)}</div>` : ''}
@@ -244,6 +254,7 @@ function renderPainel(main) {
 
   const maiores = Object.values(LOTERIAS).map((l) => ({ l, v: S.ultimos[l.id]?.meta?.valorEstimadoProximoConcurso || 0 })).sort((a, b) => b.v - a.v);
   const top = maiores[0];
+  const focado = document.activeElement?.closest?.('.card-lot')?.dataset.ir;
   main.innerHTML = `
     <div class="titulo-secao"><h1>Painel ao vivo</h1><p>Resultados oficiais da Caixa, atualizados automaticamente a cada minuto.</p></div>
     ${top?.v ? `<div class="cartao" style="--c:${top.l.cor};margin-bottom:16px;border-left:6px solid var(--c)">
@@ -256,6 +267,12 @@ function renderPainel(main) {
     e.stopPropagation();
     irPara('gerador', el.dataset.ir);
   }));
+  main.querySelectorAll('.card-lot').forEach((el) => el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    irPara('gerador', el.dataset.ir);
+  }));
+  if (focado) main.querySelector(`.card-lot[data-ir="${focado}"]`)?.focus({ preventScroll: true });
 }
 
 setInterval(() => {
@@ -268,6 +285,16 @@ function renderResultados(main, cfg) {
   const ult = sorteios[sorteios.length - 1];
   const n = S.concursoVer ?? ult.concurso;
   const s = sorteios.find((x) => x.concurso === n) || ult;
+  // o histórico embutido só traz o essencial: busca rateio, ordem e cidades sob demanda
+  if (!s.fonte && !s.buscando) {
+    s.buscando = true;
+    obterConcurso(cfg.id, s.concurso).then((d) => {
+      if (d.concurso !== s.concurso) return;
+      Object.assign(s, d, d.premiacoes?.length ? {} : { premiacoes: s.premiacoes });
+      const naTela = S.secao === 'resultados' && S.lot === cfg.id && (S.concursoVer ?? ult.concurso) === s.concurso;
+      if (naTela) renderResultados(main, cfg);
+    }).catch(() => { s.buscando = false; });
+  }
   const recentes = sorteios.slice(-30).reverse();
   const dez = (x) => (cfg.colunasSS ? x.dezenas.map((d) => `<span class="bola p">${d}</span>`).join('') : bolas(x.dezenas, { peq: true }));
 
@@ -288,12 +315,12 @@ function renderResultados(main, cfg) {
         ${s.ordem && !cfg.colunasSS ? `<p class="fraco">Ordem do sorteio: ${s.ordem.map(pad).join(' · ')}</p>` : ''}
         ${s.dezenas2 ? `<p class="fraco" style="margin-bottom:4px">2º sorteio</p><div class="bolas">${bolas(s.dezenas2)}</div>` : ''}
         ${s.trevos ? `<p class="fraco" style="margin-bottom:4px">Trevos</p><div class="bolas">${bolas(s.trevos, { trevos: true })}</div>` : ''}
-        ${s.time ? `<p>⚽ Time do Coração: <b>${esc(s.time)}</b></p>` : ''}
+        ${s.time ? `<p>⚽ Time do Coração: <b>${esc(nomeExtra(s.time))}</b></p>` : ''}
         ${s.mes ? `<p>📅 Mês de Sorte: <b>${esc(s.mes)}</b></p>` : ''}
         <p>${s.acumulou ? '<span class="etiqueta acum">Acumulou</span>' : '<span class="etiqueta saiu">Teve ganhador</span>'} ${s.local ? `<span class="fraco">· ${esc(s.local)}</span>` : ''}</p>
         <div class="rolagem"><table>
           <thead><tr><th>Faixa</th><th class="n">Ganhadores</th><th class="n">Prêmio</th></tr></thead>
-          <tbody>${(s.premiacoes || []).map((p) => `<tr><td>${esc(p.descricao)}</td><td class="n">${int(p.ganhadores)}</td><td class="n">${brl(p.valor)}</td></tr>`).join('') || '<tr><td colspan="3" class="fraco">Sem detalhamento de prêmios.</td></tr>'}</tbody>
+          <tbody>${(s.premiacoes || []).map((p) => `<tr><td>${esc(p.descricao)}</td><td class="n">${int(p.ganhadores)}</td><td class="n">${brl(p.valor)}</td></tr>`).join('') || '<tr><td colspan="3" class="fraco">Sem detalhamento de prêmios (requer conexão com a Caixa).</td></tr>'}</tbody>
         </table></div>
         ${s.ganhadoresLocal?.length ? `<p class="fraco">Ganhadores do prêmio principal: ${s.ganhadoresLocal.map((g) => `${esc(g.municipio)}/${esc(g.uf)} (${g.ganhadores})`).join(', ')}</p>` : ''}
         ${s.arrecadado ? `<p class="fraco">Arrecadação: ${brl(s.arrecadado)}</p>` : ''}
@@ -334,7 +361,7 @@ function renderEstatisticas(main, cfg) {
     <div class="titulo-secao"><h1>Estatísticas · ${cfg.nome}</h1>${seletorJanela()}</div>
     <div class="kpis" style="margin-bottom:16px">
       <div class="kpi"><b>${int(a.concursos)}</b><span>concursos analisados</span></div>
-      <div class="kpi"><b>${int(a.combinacoesPossiveis)}</b><span>combinações possíveis</span></div>
+      <div class="kpi"><b>${a.combinacoesPossiveis >= 1e12 ? a.combinacoesPossiveis.toLocaleString('pt-BR', { notation: 'compact', compactDisplay: 'long' }) : int(a.combinacoesPossiveis)}</b><span>combinações possíveis</span></div>
       <div class="kpi"><b>${a.esperado.toFixed(1)}</b><span>aparições esperadas por dezena</span></div>
       <div class="kpi"><b>${a.somaMedia.toFixed(0)}</b><span>soma média das dezenas</span></div>
       <div class="kpi"><b>${a.faixas.pares[0]}–${a.faixas.pares[1]}</b><span>pares mais comuns</span></div>
@@ -369,16 +396,20 @@ function renderEstatisticas(main, cfg) {
         <div class="rolagem"><table><tbody>${a.topPares.slice(0, 12).map((p) => `<tr><td><div class="bolas">${bolas(p.par, { peq: true })}</div></td><td class="n">${p.vezes}x</td></tr>`).join('')}</tbody></table></div>
       </div>
       <div class="cartao"><h3>Teste de aleatoriedade (qui-quadrado)</h3>
-        <div class="kpis"><div class="kpi"><b>${a.qui2.toFixed(1)}</b><span>χ² com ${u.length - 1} g.l.</span></div><div class="kpi"><b>${a.pValor.toFixed(3)}</b><span>p-valor</span></div></div>
+        <div class="kpis"><div class="kpi"><b>${a.qui2.toFixed(1)}</b><span>χ² com ${u.length - 1} g.l.</span></div><div class="kpi"><b>${textoP(a.pValor)}</b><span>p-valor</span></div></div>
         <p class="alerta ${aleatorioOk ? 'ok' : ''}" style="margin-top:12px">${aleatorioOk
           ? 'As frequências são compatíveis com um sorteio perfeitamente aleatório. As diferenças entre dezenas “quentes” e “frias” estão dentro do que o acaso produz — nenhuma dezena tem vantagem real.'
-          : 'O p-valor ficou abaixo de 0,05 neste recorte. Com janelas pequenas isso acontece por acaso; não indica que o sorteio seja previsível.'}</p>
+          : S.janela === 0
+            ? `No histórico completo as frequências se afastam do esperado mais do que o acaso costuma produzir (a dezena mais distante está ${(a.maiorDesvio * 100).toFixed(1).replace('.', ',')}% fora da média). É um desvio pequeno: não torna nenhuma aposta vantajosa nem permite prever o próximo sorteio.`
+            : 'O p-valor ficou abaixo de 0,05 neste recorte. Isso também acontece por acaso, principalmente em janelas curtas; não indica que o sorteio seja previsível.'}</p>
       </div>
       ${a.trevos ? `<div class="cartao"><h3>Trevos</h3><table><thead><tr><th>Trevo</th><th class="n">Vezes</th><th class="n">Atraso</th></tr></thead><tbody>${Object.keys(a.trevos.freq).map((t) => `<tr><td>${bolas([Number(t)], { trevos: true, peq: true })}</td><td class="n">${a.trevos.freq[t]}</td><td class="n">${a.trevos.atraso[t]}</td></tr>`).join('')}</tbody></table></div>` : ''}
       ${a.extras?.length ? `<div class="cartao"><h3>${cfg.extra === 'time' ? 'Times do Coração' : 'Meses de Sorte'}</h3><div class="rolagem" style="max-height:360px;overflow:auto"><table><thead><tr><th>${cfg.extra === 'time' ? 'Time' : 'Mês'}</th><th class="n">Vezes</th><th class="n">Atraso</th></tr></thead><tbody>${a.extras.map((e) => `<tr><td>${esc(e.nome)}</td><td class="n">${e.vezes}</td><td class="n">${e.atraso}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
     </div>`;
   $('#janela').onchange = (e) => { S.janela = Number(e.target.value); renderEstatisticas(main, cfg); };
 }
+
+const textoP = (p) => (p < 0.001 ? '< 0,001' : p.toFixed(3).replace('.', ','));
 
 function tabelaRank(titulo, lista, info, cfg) {
   return `<div class="cartao"><h3>${titulo}</h3><table><tbody>${lista.map((n) => `<tr><td>${bolas([n], { peq: true })}</td><td class="n">${info(n)}</td></tr>`).join('')}</tbody></table></div>`;
@@ -394,7 +425,7 @@ function renderEstatSuperSete(main, cfg, a) {
         return `<td class="n" style="background:${corCalor(mx === mn ? 0.5 : (c.freq[d] - mn) / (mx - mn))};color:#fff">${c.freq[d]} <small style="opacity:.8">(${c.atraso[d]})</small></td>`;
       }).join('')}</tr>`).join('')}
       </tbody></table></div></div>
-    <div class="cartao"><h3>Teste de aleatoriedade</h3><p>χ² = ${a.qui2.toFixed(1)} · p-valor = ${a.pValor.toFixed(3)} · esperado por dígito/coluna: ${a.esperado.toFixed(1)}</p>
+    <div class="cartao"><h3>Teste de aleatoriedade</h3><p>χ² = ${a.qui2.toFixed(1)} · p-valor = ${textoP(a.pValor)} · esperado por dígito/coluna: ${a.esperado.toFixed(1)}</p>
     <p class="alerta ${a.pValor > 0.05 ? 'ok' : ''}">${a.pValor > 0.05 ? 'Distribuição compatível com sorteio aleatório.' : 'Desvio neste recorte — comum em janelas pequenas.'}</p></div>`;
   $('#janela').onchange = (e) => { S.janela = Number(e.target.value); renderEstatisticas(main, cfg); };
 }
@@ -404,9 +435,13 @@ function volanteMarcavel(cfg, a, marcas, modo) {
   const u = a.universo;
   return `<div class="volante" style="--cols:${cfg.colunas}">${u.map((n) => {
     const m = modo === 'grupo' ? (marcas.has(n) ? 'sel' : '') : (marcas.get(n) || '');
-    return `<div class="cel ${m}" data-n="${n}" title="${pad(n)} · ${a.freq[n]}x · atraso ${a.atraso[n]}">${pad(n)}<small>${a.atraso[n]}</small></div>`;
+    const estado = { fixa: ', fixa', excl: ', excluída', sel: ', no grupo' }[m] || '';
+    return `<button type="button" class="cel ${m}" data-n="${n}" aria-pressed="${!!m}" aria-label="Dezena ${pad(n)}${estado}" title="${pad(n)} · ${a.freq[n]}x · atraso ${a.atraso[n]}">${pad(n)}<small>${a.atraso[n]}</small></button>`;
   }).join('')}</div>`;
 }
+
+// o volante é redesenhado a cada clique: devolve o foco para quem usa teclado
+const focarDezena = (volante, n) => $(`${volante} [data-n="${n}"]`)?.focus({ preventScroll: true });
 
 function custoJogo(cfg, jogo) {
   if (cfg.colunasSS) return custoAposta(cfg, jogo.colunas.reduce((p, c) => p * c.length, 1));
@@ -508,6 +543,7 @@ function renderGerador(main, cfg) {
     const atual = S.marcas.get(n);
     if (!atual) S.marcas.set(n, 'fixa'); else if (atual === 'fixa') S.marcas.set(n, 'excl'); else S.marcas.delete(n);
     renderGerador(main, cfg);
+    focarDezena('#g-vol', n);
   });
   $('#g-limpar')?.addEventListener('click', () => { S.marcas.clear(); renderGerador(main, cfg); });
 
@@ -554,8 +590,8 @@ function aplicarCobertura(cfg, a, jogos, { fixas = [], excluidas = [], estrategi
     const d = r.jogos[i];
     return { ...j, dezenas: d, filtros: avaliarFiltros(cfg, a, d), popularidade: popularidade(cfg, d, a.ultimo), custo: custoJogo(cfg, { ...j, dezenas: d }) };
   });
-  const aleatorio = cfg.duplo || cfg.trevos ? null : 1 - (1 - probAposta(cfg, jogos[0].dezenas.length).algum) ** jogos.length;
-  return { jogos: novos, info: { antes: r.antes, depois: r.depois, aleatorio } };
+  const aleatorio = 1 - (1 - probAposta(cfg, jogos[0].dezenas.length).algum) ** jogos.length;
+  return { jogos: novos, info: { antes: r.antes, depois: r.depois, aleatorio, extra: cfg.extra } };
 }
 
 function textoCobertura(info) {
@@ -565,7 +601,7 @@ function textoCobertura(info) {
   return `<p class="alerta ok" style="margin:8px 0">🎯 <b>Cobertura otimizada:</b> chance de o conjunto ganhar algum prêmio passou de
     <b>${pct(info.antes)}</b> para <b>${pct(info.depois)}</b>${ganho > 0.05 ? ` (<b>+${ganho.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</b>)` : ' (os jogos já estavam bem distribuídos)'}.
     ${info.aleatorio ? `A mesma quantidade de jogos feitos ao acaso teria ${pct(info.aleatorio)}.` : ''}
-    <small class="fraco">Medido em 20 mil sorteios simulados novos.</small></p>`;
+    <small class="fraco">Medido em 20 mil concursos simulados novos${info.extra ? `, sem contar o ${info.extra === 'time' ? 'Time do Coração' : 'Mês da Sorte'}` : ''}.</small></p>`;
 }
 
 function listaJogos(cfg, jogos, sorteio) {
@@ -573,10 +609,10 @@ function listaJogos(cfg, jogos, sorteio) {
   return jogos.map((j, i) => {
     const okF = j.filtros?.resultados?.filter((r) => r.ok).length ?? 0;
     const totF = j.filtros?.resultados?.length ?? 0;
-    const h = sorteio ? acertos(cfg, j, sorteio) : null;
+    const r = sorteio ? conferirJogo(cfg, j, sorteio) : null;
     return `<div class="jogo"><span class="idx">${i + 1}</span>${bolasJogo(cfg, j, sorteio)}
       <div class="meta">
-        ${h != null ? `<span class="selo ${h >= cfg.faixas[cfg.faixas.length - 1] ? 'ok' : ''}"><b>${h} acertos</b></span>` : ''}
+        ${r ? `<span class="selo ${r.premiado ? 'ok' : ''}"><b>${resumoAcertos(cfg, r)}${r.premiado ? ' · premiado' : ''}</b></span>` : ''}
         ${totF ? `<span class="selo ${okF === totF ? 'ok' : 'ruim'}" title="${esc(j.filtros.resultados.map((r) => `${r.ok ? '✔' : '✘'} ${r.nome}: ${r.valor} (alvo ${r.alvo})`).join('\n'))}">filtros ${okF}/${totF}</span>` : ''}
         ${!cfg.colunasSS ? `<span class="selo" title="Quanto maior, mais gente costuma jogar padrões parecidos (risco de dividir prêmio)">popularidade ${j.popularidade ?? popularidade(cfg, j.dezenas)}</span>` : ''}
         <span class="selo">${brl(j.custo || custoJogo(cfg, j))}</span>
@@ -625,9 +661,9 @@ function ligarAcoesJogos(cfg, obter, alvoBt) {
     const base = simples ? baselineAleatorio(cfg, analise(S.lot, 0), sorteios, jogos.length, jogos[0].dezenas.length) : null;
     $(alvoBt).innerHTML = `<div class="cartao" style="margin-top:14px;background:var(--painel2)">
       <h3>🧪 Backtest: estes jogos em todos os ${int(bt.concursos)} concursos</h3>
-      <table><thead><tr><th>Faixa</th><th class="n">Seus jogos</th>${base ? '<th class="n">Jogos aleatórios (média)</th>' : ''}<th class="n">Prêmio mediano</th></tr></thead><tbody>
-      ${Object.keys(bt.hist).map(Number).sort((x, y) => y - x).map((f) => `<tr><td>${f} acertos</td><td class="n">${int(bt.hist[f])}</td>${base ? `<td class="n">${(base[f] ?? 0).toFixed(1)}</td>` : ''}<td class="n">${bt.medias[f] ? brl(bt.medias[f]) : '—'}</td></tr>`).join('')}
-      </tbody></table>
+      <div class="rolagem"><table><thead><tr><th>Faixa</th><th class="n">Seus jogos</th>${base ? '<th class="n">Jogos aleatórios (média)</th>' : ''}<th class="n">Prêmio mediano</th></tr></thead><tbody>
+      ${bt.linhas.map((l) => `<tr><td>${l.rotulo}</td><td class="n">${int(l.vezes)}</td>${base ? `<td class="n">${l.acertos == null ? '—' : (base[l.acertos] ?? 0).toFixed(1)}</td>` : ''}<td class="n">${l.mediana ? brl(l.mediana) : '—'}</td></tr>`).join('')}
+      </tbody></table></div>
       <p class="fraco">Custo hipotético: <b>${brl(bt.custoTotal)}</b> · retorno estimado (medianas): <b>${brl(bt.premiosEstimados)}</b></p>
       ${bt.melhores.length ? `<p class="fraco">Melhores resultados: ${bt.melhores.slice(0, 10).map((m) => `jogo ${m.jogo} fez ${m.acertos} no concurso ${m.concurso}`).join(' · ')}</p>` : ''}
       <p class="alerta">Compare as colunas: o desempenho histórico de qualquer estratégia fica estatisticamente igual ao de jogos aleatórios. O passado não prevê o próximo sorteio.</p></div>`;
@@ -680,6 +716,7 @@ function renderFechamento(main, cfg) {
     const n = Number(c.dataset.n);
     if (S.grupo.has(n)) S.grupo.delete(n); else if (S.grupo.size < Math.min(30, cfg.max - cfg.min + 1)) S.grupo.add(n); else toast('Máximo de 30 dezenas no grupo');
     renderFechamento(main, cfg);
+    focarDezena('#f-vol', n);
   });
   $('#f-limpar').onclick = () => { S.grupo.clear(); renderFechamento(main, cfg); };
   $('#f-auto').onclick = () => {
@@ -710,21 +747,9 @@ function renderFechamento(main, cfg) {
 }
 
 // ===================================================================== CONFERIDOR
-function parseJogos(cfg, txt) {
-  return txt.split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => {
-    if (cfg.colunasSS) {
-      const cols = l.split('|').map((c) => c.split(/[^\d]+/).filter(Boolean).map(Number));
-      if (cols.length === 7) return { colunas: cols, dezenas: cols.flat() };
-      const dig = l.replace(/\D/g, '').split('').map(Number);
-      return dig.length === 7 ? { colunas: dig.map((d) => [d]), dezenas: dig } : null;
-    }
-    const [principal, resto] = l.split(/\+|trevos?/i);
-    const d = [...new Set((principal.match(/\d+/g) || []).map(Number))].filter((n) => n >= cfg.min && n <= cfg.max);
-    if (cfg.id === 'lotomania') d.forEach((n, i) => { if (n === 100) d[i] = 0; });
-    const jogo = { dezenas: d.sort((x, y) => x - y) };
-    if (cfg.trevos && resto) jogo.trevos = (resto.match(/\d/g) || []).map(Number).filter((t) => t >= 1 && t <= 6);
-    return d.length >= cfg.sorteadas ? jogo : null;
-  }).filter(Boolean);
+function avisoIgnoradas(ignoradas) {
+  if (!ignoradas.length) return '';
+  return `<p class="alerta">${ignoradas.length} linha(s) ignorada(s) por não formarem um jogo válido: ${ignoradas.slice(0, 3).map((l) => `“${esc(l.slice(0, 40))}”`).join(', ')}</p>`;
 }
 
 function renderConferidor(main, cfg) {
@@ -740,7 +765,8 @@ function renderConferidor(main, cfg) {
         <label class="campo">Concurso<input type="number" id="c-n" value="${s.concurso}" min="1" max="${ult.concurso}"></label>
         <div style="margin:10px 0" class="bolas">${cfg.colunasSS ? s.dezenas.map((d) => `<span class="bola">${d}</span>`).join('') : bolas(s.dezenas)}${s.trevos ? bolas(s.trevos, { trevos: true }) : ''}</div>
         ${s.dezenas2 ? `<div class="bolas" style="margin-bottom:10px">${bolas(s.dezenas2)}</div>` : ''}
-        <label class="campo">Seus jogos<textarea id="c-txt" placeholder="${cfg.colunasSS ? 'Ex.: 1 2 3 4 5 6 7  ou  1/2 | 3 | 4 | 5 | 6 | 7 | 8' : cfg.trevos ? 'Ex.: 05 12 23 34 41 50 + trevos 2 5' : 'Ex.: ' + Array.from({ length: cfg.sorteadas }, (_, i) => pad(cfg.min + i * 3)).join(' ')}">${esc(txt)}</textarea></label>
+        ${s.time || s.mes ? `<p>${s.time ? '⚽ ' + esc(nomeExtra(s.time)) : '📅 ' + esc(s.mes)}</p>` : ''}
+        <label class="campo">Seus jogos<textarea id="c-txt" placeholder="${cfg.colunasSS ? 'Ex.: 1 2 3 4 5 6 7  ou  1/2 | 3 | 4 | 5 | 6 | 7 | 8' : cfg.trevos ? 'Ex.: 05 12 23 34 41 50 + trevos 2 5' : 'Ex.: ' + Array.from({ length: cfg.sorteadas }, (_, i) => pad(cfg.min + i * 3)).join(' ') + (cfg.extra === 'mes' ? ' + Março' : cfg.extra === 'time' ? ' + PALMEIRAS/SP' : '')}">${esc(txt)}</textarea></label>
         <div class="botoes" style="margin-top:10px">
           <button class="btn prim" id="c-ok">Conferir</button>
           <button class="btn" id="c-todos">Conferir em todo o histórico</button>
@@ -751,14 +777,11 @@ function renderConferidor(main, cfg) {
     </div>`;
   const conferir = () => {
     gravarStore(`conf:${S.lot}`, $('#c-txt').value);
-    const jogos = parseJogos(cfg, $('#c-txt').value);
-    if (!jogos.length) { $('#c-res').innerHTML = '<p class="alerta">Nenhum jogo válido encontrado.</p>'; return; }
+    const { jogos, ignoradas } = parseJogos(cfg, $('#c-txt').value);
+    if (!jogos.length) { $('#c-res').innerHTML = `${avisoIgnoradas(ignoradas)}<p class="alerta">Nenhum jogo válido encontrado.</p>`; return; }
     jogos.forEach((j) => { j.custo = custoJogo(cfg, j); j.popularidade = cfg.colunasSS ? 0 : popularidade(cfg, j.dezenas); });
-    let extra = '';
-    if (cfg.duplo && s.dezenas2) extra = `<p class="fraco">2º sorteio: ${jogos.map((j, i) => `jogo ${i + 1}: ${acertos(cfg, j, s, true)}`).join(' · ')}</p>`;
-    if (cfg.trevos) extra += `<p class="fraco">Trevos: ${jogos.map((j, i) => `jogo ${i + 1}: ${acertosTrevos(j, s)}`).join(' · ')}</p>`;
-    const premiados = jogos.filter((j) => cfg.faixas.includes(acertos(cfg, j, s)) && (cfg.id !== 'lotomania' || true));
-    $('#c-res').innerHTML = `${premiados.length ? `<p class="alerta ok">🎉 ${premiados.length} jogo(s) em faixa de premiação!</p>` : ''}${listaJogos(cfg, jogos, s)}${extra}`;
+    const premiados = jogos.filter((j) => conferirJogo(cfg, j, s).premiado);
+    $('#c-res').innerHTML = `${premiados.length ? `<p class="alerta ok">🎉 ${premiados.length} jogo(s) em faixa de premiação!</p>` : ''}${avisoIgnoradas(ignoradas)}${listaJogos(cfg, jogos, s)}`;
   };
   $('#c-ok').onclick = conferir;
   $('#c-n').onchange = (e) => { S.conferirConcurso = Number(e.target.value); gravarStore(`conf:${S.lot}`, $('#c-txt').value); renderConferidor(main, cfg); };
@@ -768,11 +791,11 @@ function renderConferidor(main, cfg) {
     conferir();
   };
   $('#c-todos').onclick = () => {
-    const jogos = parseJogos(cfg, $('#c-txt').value);
+    const { jogos, ignoradas } = parseJogos(cfg, $('#c-txt').value);
     if (!jogos.length) return toast('Nenhum jogo válido');
     jogos.forEach((j) => { j.custo = custoJogo(cfg, j); });
     const bt = backtest(cfg, jogos, sorteios);
-    $('#c-res').innerHTML = `<h3>Seus jogos em ${int(bt.concursos)} concursos</h3><table><tbody>${Object.keys(bt.hist).map(Number).sort((x, y) => y - x).map((f) => `<tr><td>${f} acertos</td><td class="n">${int(bt.hist[f])} vez(es)</td></tr>`).join('')}</tbody></table>
+    $('#c-res').innerHTML = `${avisoIgnoradas(ignoradas)}<h3>Seus jogos em ${int(bt.concursos)} concursos</h3><div class="rolagem"><table><tbody>${bt.linhas.map((l) => `<tr><td>${l.rotulo}</td><td class="n">${int(l.vezes)} vez(es)</td></tr>`).join('')}</tbody></table></div>
       ${bt.melhores.length ? `<p class="fraco">Destaques: ${bt.melhores.slice(0, 15).map((m) => `jogo ${m.jogo} → ${m.acertos} no ${m.concurso}`).join(' · ')}</p>` : '<p class="fraco">Nenhum acerto nas faixas principais.</p>'}`;
   };
   if (txt) conferir();
@@ -789,17 +812,43 @@ function renderMeus(main, cfg) {
       <div class="cabeca"><h2>${meus.length} jogo(s)</h2>
         <div class="botoes">${meus.length ? `<button class="btn peq" id="m-copiar">📋 Copiar</button><button class="btn peq" id="m-csv">⬇ CSV</button><button class="btn peq" id="m-apagar">🗑 Apagar todos</button>` : ''}
         <a class="btn peq prim" href="https://www.loteriasonline.caixa.gov.br" target="_blank" rel="noopener">Apostar na Caixa ↗</a></div></div>
+      <div class="botoes noprint" style="margin-bottom:8px">
+        <button class="btn peq" id="m-backup">💾 Fazer backup</button>
+        <button class="btn peq" id="m-restaurar">📂 Restaurar backup</button>
+        <input type="file" id="m-arquivo" accept=".json,application/json" hidden>
+        <span class="fraco">O backup inclui os jogos de todas as loterias.</span>
+      </div>
       ${meus.length ? meus.map((j, i) => {
         const alvo = j.concurso ? sorteios.find((s) => s.concurso === j.concurso) : null;
         const s = alvo || ult;
-        const h = acertos(cfg, j, s);
+        const r = conferirJogo(cfg, j, s);
         return `<div class="jogo"><span class="idx">${i + 1}</span>${bolasJogo(cfg, j, s)}
           <div class="meta"><span class="selo">${j.concurso ? `p/ concurso ${j.concurso}` : ''}${alvo ? '' : ' (aguardando)'}</span>
-          <span class="selo ${cfg.faixas.includes(h) && alvo ? 'ok' : ''}">${h} acertos no ${s.concurso}</span>
+          <span class="selo ${r.premiado && alvo ? 'ok' : ''}">${resumoAcertos(cfg, r)} no ${s.concurso}${r.premiado && alvo ? ' · premiado 🎉' : ''}</span>
           <button class="btn peq" data-del="${i}">✕</button></div></div>`;
       }).join('') : '<p class="fraco">Nenhum jogo salvo ainda. Gere jogos no Gerador ou Fechamento e clique em “Salvar”.</p>'}
     </div>`;
   main.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { meus.splice(Number(b.dataset.del), 1); gravarStore(`meus:${S.lot}`, meus); renderMeus(main, cfg); });
+  $('#m-backup').onclick = () => {
+    const b = montarBackup((lot) => lerStore(`meus:${lot}`, []));
+    if (!Object.keys(b.jogos).length) return toast('Nenhum jogo salvo para guardar');
+    baixar(`loterias-pro-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(b), 'application/json');
+  };
+  $('#m-restaurar').onclick = () => $('#m-arquivo').click();
+  $('#m-arquivo').onchange = async (e) => {
+    const arquivo = e.target.files[0];
+    if (!arquivo) return;
+    try {
+      let total = 0;
+      for (const [lot, jogos] of Object.entries(lerBackup(await arquivo.text()))) {
+        const r = juntar(lerStore(`meus:${lot}`, []), jogos);
+        gravarStore(`meus:${lot}`, r.lista);
+        total += r.adicionados;
+      }
+      toast(total ? `${total} jogo(s) restaurados` : 'Nenhum jogo novo no arquivo');
+      renderMeus(main, cfg);
+    } catch (err) { toast(err.message); }
+  };
   $('#m-apagar')?.addEventListener('click', () => { if (confirm('Apagar todos os jogos salvos desta modalidade?')) { gravarStore(`meus:${S.lot}`, []); renderMeus(main, cfg); } });
   $('#m-copiar')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(textoJogos(cfg, meus)); toast('Copiado!'); } catch { toast('Não foi possível copiar'); } });
   $('#m-csv')?.addEventListener('click', () => baixar(`${cfg.id}-meus-jogos.csv`, `jogo,dezenas,concurso\n${meus.map((j, i) => `${i + 1},${cfg.colunasSS ? j.colunas.map((c) => c.join('/')).join(';') : j.dezenas.map(pad).join(';')},${j.concurso || ''}`).join('\n')}`));
@@ -960,7 +1009,7 @@ function renderOrcResultado() {
         ${listaJogos(cfg, it.jogos)}
       </div>`;
     }).join('')}</div>
-    <p class="alerta" style="margin-top:16px">As chances acima são calculadas com a matemática exata de cada loteria. A estratégia escolhida deixa os jogos equilibrados e variados, mas não muda essas probabilidades. Aposte só o que pode perder.</p>`;
+    <p class="alerta" style="margin-top:16px">As chances acima são calculadas a partir das regras de cada loteria, sem contar Time do Coração e Mês da Sorte. A estratégia escolhida deixa os jogos equilibrados e variados, mas não muda essas probabilidades. Aposte só o que pode perder.</p>`;
 
   box.querySelectorAll('[data-plano]').forEach((r) => r.onchange = () => {
     const it = R.itens[Number(r.dataset.item)];
@@ -989,9 +1038,11 @@ function renderOrcResultado() {
 
 // ===================================================================== NOTÍCIAS
 async function renderNoticias(main, cfg) {
+  const token = renderToken;
   main.innerHTML = `<div class="titulo-secao"><h1>Notícias e palpites · ${cfg.nome}</h1><p>Agregado automaticamente da internet (Google Notícias).</p></div><div class="carregando">Buscando notícias…</div>`;
   try {
     const itens = await obterNoticias(S.lot);
+    if (token !== renderToken) return;
     const busca = `https://news.google.com/search?q=${encodeURIComponent(cfg.nome + ' palpites')}&hl=pt-BR&gl=BR&ceid=BR:pt-419`;
     main.innerHTML = `<div class="titulo-secao"><h1>Notícias e palpites · ${cfg.nome}</h1><p>Agregado automaticamente da internet (Google Notícias).</p></div>
       <div class="grade g2">
@@ -1003,6 +1054,7 @@ async function renderNoticias(main, cfg) {
       </div>`;
     $('#n-ger').onclick = () => irPara('gerador');
   } catch (e) {
+    if (token !== renderToken) return;
     main.innerHTML = `<div class="cartao"><p class="alerta">Não foi possível buscar notícias: ${esc(e.message)}</p></div>`;
   }
 }

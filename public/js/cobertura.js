@@ -18,19 +18,20 @@ function popcount(x) {
   return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
 }
 
-/** Limiar de prêmio usado na simulação (menor faixa > 0; Lotomania também premia 0 acertos). */
-export function limiar(cfg) {
-  const faixas = cfg.faixas.filter((f) => f > 0);
-  if (cfg.trevos) return 3; // 2 acertos dependem de trevo; usa 3 como critério seguro
-  return Math.min(...faixas);
+/** Menor número de acertos premiado (Lotomania também premia 0; +Milionária depende dos trevos). */
+function limiar(cfg) {
+  return Math.min(...cfg.faixas.filter((f) => f > 0));
 }
 
+// Cada concurso simulado tem `R` sorteios (2 na Dupla Sena) e, na +Milionária, um par de trevos.
 function sortearMascaras(cfg, M) {
   const W = Math.ceil((cfg.max - cfg.min + 1) / 32);
-  const masks = new Uint32Array(M * W);
+  const R = cfg.duplo ? 2 : 1;
+  const masks = new Uint32Array(M * R * W);
+  const trevos = cfg.trevos ? new Uint32Array(M) : null;
   const U = cfg.max - cfg.min + 1;
   const idx = new Uint8Array(U);
-  for (let m = 0; m < M; m++) {
+  for (let m = 0; m < M * R; m++) {
     for (let i = 0; i < U; i++) idx[i] = i;
     for (let i = 0; i < cfg.sorteadas; i++) {
       const j = i + rngInt(U - i);
@@ -38,7 +39,15 @@ function sortearMascaras(cfg, M) {
       masks[m * W + (idx[i] >>> 5)] |= 1 << (idx[i] & 31);
     }
   }
-  return { masks, W, M };
+  if (trevos) {
+    const nt = cfg.trevos.max - cfg.trevos.min + 1;
+    for (let m = 0; m < M; m++) {
+      const a = rngInt(nt);
+      const b = (a + 1 + rngInt(nt - 1)) % nt;
+      trevos[m] = (1 << a) | (1 << b);
+    }
+  }
+  return { masks, trevos, W, R, M };
 }
 
 function mascaraJogo(cfg, dezenas, W) {
@@ -47,21 +56,36 @@ function mascaraJogo(cfg, dezenas, W) {
   return m;
 }
 
-function premia(cfg, h, t) { return h >= t || (cfg.id === 'lotomania' && h === 0); }
+const mascaraTrevos = (cfg, jogo) => (jogo.trevos || []).reduce((m, t) => m | (1 << (t - cfg.trevos.min)), 0);
 
-/** Fração dos sorteios simulados em que pelo menos um dos jogos é premiado. */
-export function chanceConjunto(cfg, jogos, amostra) {
-  const { masks, W, M } = amostra;
+/** Marca em `alvo` os concursos simulados em que o jogo é premiado. */
+function marcarPremiados(cfg, mask, trevosJogo, amostra, alvo) {
+  const { masks, trevos, W, R, M } = amostra;
   const t = limiar(cfg);
-  const gm = jogos.map((j) => mascaraJogo(cfg, j.dezenas, W));
-  let ok = 0;
+  const zeroPremia = cfg.faixas.includes(0);
   for (let m = 0; m < M; m++) {
-    for (const g of gm) {
+    let premiado = 0;
+    for (let r = 0; r < R && !premiado; r++) {
       let h = 0;
-      for (let w = 0; w < W; w++) h += popcount(g[w] & masks[m * W + w]);
-      if (premia(cfg, h, t)) { ok++; break; }
+      for (let w = 0; w < W; w++) h += popcount(mask[w] & masks[(m * R + r) * W + w]);
+      if (trevos) premiado = h >= 4 || (h >= 2 && popcount(trevosJogo & trevos[m]) >= 1) ? 1 : 0;
+      else premiado = h >= t || (zeroPremia && h === 0) ? 1 : 0;
     }
+    alvo[m] = premiado;
   }
+}
+
+/** Fração dos concursos simulados em que pelo menos um dos jogos é premiado. */
+export function chanceConjunto(cfg, jogos, amostra) {
+  const { W, M } = amostra;
+  const algum = new Uint8Array(M);
+  const um = new Uint8Array(M);
+  for (const j of jogos) {
+    marcarPremiados(cfg, mascaraJogo(cfg, j.dezenas, W), cfg.trevos ? mascaraTrevos(cfg, j) : 0, amostra, um);
+    for (let m = 0; m < M; m++) algum[m] |= um[m];
+  }
+  let ok = 0;
+  for (let m = 0; m < M; m++) ok += algum[m];
   return ok / M;
 }
 
@@ -74,28 +98,21 @@ export function otimizarCobertura(cfg, jogos, opts = {}) {
   const tempo = opts.tempoMs ?? 1200;
   const fixas = new Set(opts.fixas || []);
   const excl = new Set(opts.excluidas || []);
-  const t = limiar(cfg);
   const universo = [];
   for (let n = cfg.min; n <= cfg.max; n++) if (!excl.has(n)) universo.push(n);
 
   const treino = sortearMascaras(cfg, 6000);
-  const { masks, W, M } = treino;
+  const { W, M } = treino;
   const G = jogos.length;
   const dez = jogos.map((j) => [...j.dezenas]);
-  const gm = dez.map((d) => mascaraJogo(cfg, d, W));
+  const tv = jogos.map((j) => (cfg.trevos ? mascaraTrevos(cfg, j) : 0)); // trevos não são trocados
   const premiado = jogos.map(() => new Uint8Array(M)); // premiado[g][m]
-  const cobertos = new Uint16Array(M);                  // quantos jogos premiados em cada sorteio
+  const cobertos = new Uint16Array(M);                  // quantos jogos premiados em cada concurso
 
-  const calcular = (g, mask, alvo) => {
-    for (let m = 0; m < M; m++) {
-      let h = 0;
-      for (let w = 0; w < W; w++) h += popcount(mask[w] & masks[m * W + w]);
-      alvo[m] = premia(cfg, h, t) ? 1 : 0;
-    }
-  };
-  for (let g = 0; g < G; g++) { calcular(g, gm[g], premiado[g]); for (let m = 0; m < M; m++) cobertos[m] += premiado[g][m]; }
-  let score = 0;
-  for (let m = 0; m < M; m++) if (cobertos[m]) score++;
+  for (let g = 0; g < G; g++) {
+    marcarPremiados(cfg, mascaraJogo(cfg, dez[g], W), tv[g], treino, premiado[g]);
+    for (let m = 0; m < M; m++) cobertos[m] += premiado[g][m];
+  }
 
   const novo = new Uint8Array(M);
   const inicio = performance.now();
@@ -112,8 +129,7 @@ export function otimizarCobertura(cfg, jogos, opts = {}) {
     const cand = dez[g].map((n) => (n === sai ? entra : n)).sort((a, b) => a - b);
     if (dez.some((d, i) => i !== g && d.join() === cand.join())) continue;
     if (opts.aceitar && !opts.aceitar(cand)) continue;
-    const cm = mascaraJogo(cfg, cand, W);
-    calcular(g, cm, novo);
+    marcarPremiados(cfg, mascaraJogo(cfg, cand, W), tv[g], treino, novo);
     let delta = 0;
     for (let m = 0; m < M; m++) {
       if (novo[m] === premiado[g][m]) continue;
@@ -124,16 +140,15 @@ export function otimizarCobertura(cfg, jogos, opts = {}) {
     if (delta >= 0) {
       for (let m = 0; m < M; m++) cobertos[m] = cobertos[m] - premiado[g][m] + novo[m];
       premiado[g].set(novo);
-      dez[g] = cand; gm[g] = cm; score += delta;
+      dez[g] = cand;
       if (delta > 0) aceitas++;
     }
   }
 
-  // validação honesta: sorteios novos, nunca vistos pela otimização
+  // validação honesta: concursos novos, nunca vistos pela otimização
   const teste = sortearMascaras(cfg, 20000);
   const antes = chanceConjunto(cfg, jogos, teste);
-  const otim = dez.map((d) => ({ dezenas: d }));
-  const depois = chanceConjunto(cfg, otim, teste);
+  const depois = chanceConjunto(cfg, jogos.map((j, i) => ({ ...j, dezenas: dez[i] })), teste);
   if (depois < antes) return { jogos, antes, depois: antes, aplicado: false, iter };
   return { jogos: dez, antes, depois, aplicado: true, iter, melhorias: aceitas };
 }
