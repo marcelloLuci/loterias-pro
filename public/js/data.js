@@ -24,24 +24,43 @@ export async function detectarModo() {
   return modo;
 }
 
+// pacote de histórico embutido no app (rápido, funciona offline)
+const pacotes = new Map();
+function lerPacote(lot) {
+  if (!pacotes.has(lot)) {
+    pacotes.set(lot, getJSON(`dados/${lot}.json`, 30000).catch((e) => { pacotes.delete(lot); throw e; }));
+  }
+  return pacotes.get(lot);
+}
+
 export async function obterUltimo(lot) {
   if (await detectarModo() === 'servidor') return getJSON(`api/${lot}/ultimo`);
   try {
     const d = await getJSON(`${OFICIAL}/${lot}`, 15000);
     return { sorteio: normalizaOficial(d, lot), meta: metaOficial(d) };
-  } catch {
+  } catch { /* tenta o espelho */ }
+  try {
     const d = await getJSON(`${ESPELHO}/${lot}/latest`, 20000);
     return { sorteio: normalizaEspelho(d, lot), meta: metaEspelho(d), aviso: 'API oficial indisponível — usando espelho' };
-  }
+  } catch { /* sem rede: último resultado do pacote */ }
+  const p = await lerPacote(lot);
+  return { sorteio: p.sorteios[p.sorteios.length - 1], meta: p.meta, offline: true };
+}
+
+/** Detalhes completos de um concurso (o pacote embutido só traz o essencial). */
+export async function obterConcurso(lot, n) {
+  if (await detectarModo() === 'servidor') return getJSON(`api/${lot}/concurso/${n}`);
+  try { return normalizaOficial(await getJSON(`${OFICIAL}/${lot}/${n}`, 15000), lot); } catch { /* tenta o espelho */ }
+  return normalizaEspelho(await getJSON(`${ESPELHO}/${lot}/${n}`, 20000), lot);
 }
 
 export async function obterHistorico(lot, forcar = false) {
   if (await detectarModo() === 'servidor') return getJSON(`api/${lot}/historico${forcar ? '?forcar=1' : ''}`, 120000);
   const mapa = new Map();
   let meta = null;
-  // 1) pacote de histórico embutido no app (rápido, funciona offline)
+  // 1) pacote de histórico embutido no app
   try {
-    const pacote = await getJSON(`dados/${lot}.json`, 30000);
+    const pacote = await lerPacote(lot);
     pacote.sorteios.forEach((s) => mapa.set(s.concurso, s));
     meta = pacote.meta;
   } catch { /* sem pacote: cai no espelho abaixo */ }
@@ -49,7 +68,7 @@ export async function obterHistorico(lot, forcar = false) {
   // 2) completa com os concursos que saíram depois do pacote, direto da Caixa
   let ultimo = null;
   try { ultimo = await obterUltimo(lot); } catch { /* offline */ }
-  if (ultimo) {
+  if (ultimo && !ultimo.offline) {
     mapa.set(ultimo.sorteio.concurso, ultimo.sorteio);
     meta = ultimo.meta || meta;
     const faltando = [];

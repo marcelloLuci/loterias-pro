@@ -1,14 +1,14 @@
 // Service worker: app funciona offline e guarda os últimos dados baixados.
-const VERSAO = 'lp-v2';
+const VERSAO = 'lp-v3';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/app.js', 'js/config.js', 'js/stats.js', 'js/generator.js', 'js/budget.js', 'js/data.js', 'js/normaliza.js', 'js/cobertura.js',
+  'js/app.js', 'js/config.js', 'js/stats.js', 'js/generator.js', 'js/budget.js', 'js/data.js', 'js/normaliza.js', 'js/cobertura.js', 'js/conferir.js',
   'icons/icon-192.png', 'icons/icon-512.png',
 ];
 const DADOS = 'lp-dados';
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(APP)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(APP.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -32,7 +32,8 @@ self.addEventListener('fetch', (e) => {
   }
   if (url.origin !== location.origin) return;
   // app: cache primeiro e atualiza em segundo plano
-  e.respondWith(caches.match(req).then((cache) => {
+  // ignoreSearch nas páginas: os atalhos (./?secao=…) também abrem offline
+  e.respondWith(caches.match(req, { ignoreSearch: req.mode === 'navigate' }).then((cache) => {
     const rede = fetch(req).then((r) => {
       if (r.ok) { const copia = r.clone(); caches.open(VERSAO).then((c) => c.put(req, copia)); }
       return r;

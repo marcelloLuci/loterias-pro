@@ -1,6 +1,7 @@
 // Gerador de jogos, fechamentos (desdobramentos) e backtest.
 import { comb, MESES } from './config.js';
-import { ehPrimo, maiorSequencia, linhasOcupadas, acertos, acertosTrevos, conjuntos } from './stats.js';
+import { ehPrimo, maiorSequencia, linhasOcupadas, conjuntos } from './stats.js';
+import { conferirJogo } from './conferir.js';
 
 export const ESTRATEGIAS = {
   inteligente: { nome: 'Inteligente (ensemble)', desc: 'Combina frequência histórica, tendência recente e atraso, e aplica todos os filtros de equilíbrio.' },
@@ -276,9 +277,9 @@ export function fechamento(grupo, k, garantia, limiteJogos = 500) {
 }
 
 // ------------------------------------------------------------------ backtest
-function valorMedioFaixa(sorteios, acertosN, cfg) {
+/** Mediana do prêmio pago, nos últimos 300 concursos, na faixa cuja descrição casa com `re`. */
+function valorMediano(sorteios, re) {
   const vals = [];
-  const re = new RegExp(`^${acertosN} acerto`, 'i');
   for (const s of sorteios.slice(-300)) {
     for (const p of s.premiacoes || []) {
       if (re.test(p.descricao || '') && p.ganhadores > 0 && p.valor > 0) vals.push(p.valor);
@@ -286,38 +287,50 @@ function valorMedioFaixa(sorteios, acertosN, cfg) {
   }
   if (!vals.length) return 0;
   vals.sort((a, b) => a - b);
-  return vals[Math.floor(vals.length / 2)]; // mediana
+  return vals[Math.floor(vals.length / 2)];
 }
 
 /** Simula os jogos contra todo o histórico: quantas vezes cada faixa teria sido atingida. */
 export function backtest(cfg, jogos, sorteios) {
-  const hist = {};
+  const faixas = new Map(); // chave -> { rotulo, ordem, vezes, mediana, acertos }
+  const faixa = (chave, rotulo, ordem, re, acertosN = null) => {
+    if (!faixas.has(chave)) faixas.set(chave, { rotulo, ordem, vezes: 0, mediana: valorMediano(sorteios, re), acertos: acertosN });
+    return faixas.get(chave);
+  };
+  // +Milionária: a faixa depende também dos trevos
+  const faixaTrevos = (h, dois) => faixa(`${h}+${dois ? 2 : 1}`, `${h} acertos + ${dois ? '2 trevos' : h >= 4 ? '1 ou nenhum trevo' : '1 trevo'}`,
+    h * 10 + (dois ? 2 : 1), new RegExp(`^${h} acertos? \\+ ${dois ? 2 : 1}`, 'i'), h);
+  if (cfg.trevos) {
+    for (const h of [6, 5, 4, 3, 2]) { faixaTrevos(h, true); faixaTrevos(h, false); }
+  } else {
+    cfg.faixas.forEach((f) => faixa(f, `${f} acertos`, f, new RegExp(`^${f} acerto`, 'i'), f));
+  }
+
   let premiosEstimados = 0;
-  const medias = {};
-  cfg.faixas.forEach((f) => { hist[f] = 0; medias[f] = valorMedioFaixa(sorteios, f, cfg); });
   const melhores = [];
   for (const s of sorteios) {
     for (const [ji, j] of jogos.entries()) {
-      const rodadas = cfg.duplo ? [false, true] : [false];
-      for (const seg of rodadas) {
-        if (seg && !s.dezenas2) continue;
-        const h = acertos(cfg, j, s, seg);
-        if (cfg.trevos) {
-          const t = acertosTrevos(j, s);
-          if (h >= 2 && (h >= 3 || t >= 1)) { hist[h] = (hist[h] || 0) + 1; if (h >= 4) melhores.push({ concurso: s.concurso, jogo: ji + 1, acertos: `${h}+${t}🍀` }); }
-          continue;
-        }
-        if (hist[h] !== undefined) {
-          hist[h]++;
-          premiosEstimados += medias[h] || 0;
-          if (h === cfg.faixas[0] || h === cfg.faixas[1]) melhores.push({ concurso: s.concurso, jogo: ji + 1, acertos: h, data: s.data });
-        }
+      const r = conferirJogo(cfg, j, s);
+      for (const { acertos: h, premiado } of r.sorteios) {
+        if (!premiado) continue;
+        const f = cfg.trevos ? faixaTrevos(h, r.trevos === 2) : faixas.get(h);
+        f.vezes++;
+        premiosEstimados += f.mediana;
+        const destaque = cfg.trevos ? h >= 4 : h === cfg.faixas[0] || h === cfg.faixas[1];
+        if (destaque) melhores.push({ concurso: s.concurso, jogo: ji + 1, acertos: cfg.trevos ? `${h}+${r.trevos}🍀` : h, data: s.data });
+      }
+      if (r.extra) {
+        const nome = cfg.extra === 'time' ? 'Time do Coração' : 'Mês da Sorte';
+        const f = faixa('extra', nome, -1, new RegExp(`^${nome}`, 'i'));
+        f.vezes++;
+        premiosEstimados += f.mediana;
       }
     }
   }
   const custoPorConcurso = jogos.reduce((s, j) => s + (j.custo || cfg.precoBase), 0);
   return {
-    hist, medias, concursos: sorteios.length, custoTotal: custoPorConcurso * sorteios.length,
+    linhas: [...faixas.values()].sort((a, b) => b.ordem - a.ordem),
+    concursos: sorteios.length, custoTotal: custoPorConcurso * sorteios.length,
     premiosEstimados, melhores: melhores.slice(-30).reverse(),
   };
 }

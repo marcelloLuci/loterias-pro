@@ -24,6 +24,8 @@ busca os resultados novos direto na API da Caixa e funciona offline depois do pr
 
 Para atualizar o histórico embutido: rode `node server.js` e depois `npm run exportar`.
 
+Para rodar os testes: `npm test` (Node 19+).
+
 ## Otimizador de cobertura
 
 A chance de cada jogo é fixa, mas a chance de um **conjunto** de jogos ganhar algum prêmio depende de quanto
