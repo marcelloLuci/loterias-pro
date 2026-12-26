@@ -24,7 +24,10 @@ export function sorteioValido(cfg, s) {
   const ok = (d) => Array.isArray(d) && d.length === cfg.sorteadas
     && d.every((n) => Number.isInteger(n) && n >= cfg.min && n <= cfg.max)
     && (cfg.colunasSS || new Set(d).size === d.length);
-  return Number.isInteger(s?.concurso) && /^\d{2}\/\d{2}\/\d{4}$/.test(s.data || '') && ok(s.dezenas) && (!cfg.duplo || ok(s.dezenas2));
+  const trevosOk = !cfg.trevos || (s?.trevos?.length === cfg.trevos.sorteados
+    && s.trevos.every((t) => t >= cfg.trevos.min && t <= cfg.trevos.max));
+  return Number.isInteger(s?.concurso) && /^\d{2}\/\d{2}\/\d{4}$/.test(s.data || '') && ok(s.dezenas)
+    && (!cfg.duplo || ok(s.dezenas2)) && trevosOk;
 }
 
 /** Devolve { meta, sorteios, novos } ou lança erro se nenhuma fonte responder. */
@@ -45,8 +48,10 @@ export async function atualizar(lot, pacote, getJSON = baixarJSON) {
   let novos = 0;
   const guardar = (s) => {
     if (!sorteioValido(cfg, s)) return;
-    if (!sorteioValido(cfg, mapa.get(s.concurso))) novos++;
-    mapa.set(s.concurso, s);
+    const antigo = mapa.get(s.concurso);
+    if (!sorteioValido(cfg, antigo)) novos++;
+    // resposta sem rateio não apaga o que já estava salvo
+    mapa.set(s.concurso, !s.premiacoes?.length && antigo?.premiacoes?.length ? { ...s, premiacoes: antigo.premiacoes } : s);
   };
   guardar(ultimo.sorteio);
 
@@ -56,9 +61,11 @@ export async function atualizar(lot, pacote, getJSON = baixarJSON) {
     return lista;
   };
   if (pendentes().length > 40) {
-    for (const d of await getJSON(`${ESPELHO}/${lot}`)) {
-      if (!sorteioValido(cfg, mapa.get(d.concurso))) guardar(normalizaEspelho(d, lot));
-    }
+    try {
+      for (const d of await getJSON(`${ESPELHO}/${lot}`)) {
+        if (!sorteioValido(cfg, mapa.get(d.concurso))) guardar(normalizaEspelho(d, lot));
+      }
+    } catch { /* segue com a Caixa, concurso a concurso */ }
   }
   for (const n of pendentes().slice(-40)) {
     try { guardar(normalizaOficial(await getJSON(`${OFICIAL}/${lot}/${n}`), lot)); continue; } catch { /* espelho */ }

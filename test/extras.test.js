@@ -45,3 +45,20 @@ test('atualização: acrescenta os novos e refaz concurso com dezenas a mais', a
 test('atualização: sem nenhuma fonte, falha sem mexer nos dados', async () => {
   await assert.rejects(atualizar('megasena', { meta: {}, sorteios: [] }, async () => { throw new Error('fora do ar'); }), /fora do ar/);
 });
+
+test('atualização: espelho fora do ar não impede, e rateio salvo não se perde', async () => {
+  const premiacoes = [{ descricao: '6 acertos', faixa: 1, ganhadores: 1, valor: 10 }];
+  const pacote = { meta: {}, sorteios: [{ concurso: 100, data: '01/01/2026', dezenas: [1, 2, 3, 4, 5, 6], premiacoes }] };
+  const r = await atualizar('megasena', pacote, async (url) => {
+    if (url === `${OFICIAL}/megasena`) return caixa(100, [1, 2, 3, 4, 5, 6]);
+    const n = Number(url.startsWith(`${OFICIAL}/megasena/`) && url.split('/').pop());
+    if (n) return caixa(n, [1, 2, 3, 4, 5, 6]);
+    throw new Error('espelho fora do ar');
+  });
+  assert.equal(r.sorteios.length, 41);
+  assert.deepEqual(r.sorteios.at(-1).premiacoes, premiacoes);
+});
+
+test('atualização: +Milionária sem trevos não entra no histórico', async () => {
+  await assert.rejects(atualizar('maismilionaria', { meta: {}, sorteios: [] }, async () => caixa(1, [1, 2, 3, 4, 5, 6])), /incompleto/);
+});

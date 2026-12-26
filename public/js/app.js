@@ -361,7 +361,7 @@ function renderEstatisticas(main, cfg) {
     <div class="titulo-secao"><h1>Estatísticas · ${cfg.nome}</h1>${seletorJanela()}</div>
     <div class="kpis" style="margin-bottom:16px">
       <div class="kpi"><b>${int(a.concursos)}</b><span>concursos analisados</span></div>
-      <div class="kpi"><b>${int(a.combinacoesPossiveis)}</b><span>combinações possíveis</span></div>
+      <div class="kpi"><b>${a.combinacoesPossiveis >= 1e12 ? a.combinacoesPossiveis.toLocaleString('pt-BR', { notation: 'compact', compactDisplay: 'long' }) : int(a.combinacoesPossiveis)}</b><span>combinações possíveis</span></div>
       <div class="kpi"><b>${a.esperado.toFixed(1)}</b><span>aparições esperadas por dezena</span></div>
       <div class="kpi"><b>${a.somaMedia.toFixed(0)}</b><span>soma média das dezenas</span></div>
       <div class="kpi"><b>${a.faixas.pares[0]}–${a.faixas.pares[1]}</b><span>pares mais comuns</span></div>
@@ -661,9 +661,9 @@ function ligarAcoesJogos(cfg, obter, alvoBt) {
     const base = simples ? baselineAleatorio(cfg, analise(S.lot, 0), sorteios, jogos.length, jogos[0].dezenas.length) : null;
     $(alvoBt).innerHTML = `<div class="cartao" style="margin-top:14px;background:var(--painel2)">
       <h3>🧪 Backtest: estes jogos em todos os ${int(bt.concursos)} concursos</h3>
-      <table><thead><tr><th>Faixa</th><th class="n">Seus jogos</th>${base ? '<th class="n">Jogos aleatórios (média)</th>' : ''}<th class="n">Prêmio mediano</th></tr></thead><tbody>
+      <div class="rolagem"><table><thead><tr><th>Faixa</th><th class="n">Seus jogos</th>${base ? '<th class="n">Jogos aleatórios (média)</th>' : ''}<th class="n">Prêmio mediano</th></tr></thead><tbody>
       ${bt.linhas.map((l) => `<tr><td>${l.rotulo}</td><td class="n">${int(l.vezes)}</td>${base ? `<td class="n">${l.acertos == null ? '—' : (base[l.acertos] ?? 0).toFixed(1)}</td>` : ''}<td class="n">${l.mediana ? brl(l.mediana) : '—'}</td></tr>`).join('')}
-      </tbody></table>
+      </tbody></table></div>
       <p class="fraco">Custo hipotético: <b>${brl(bt.custoTotal)}</b> · retorno estimado (medianas): <b>${brl(bt.premiosEstimados)}</b></p>
       ${bt.melhores.length ? `<p class="fraco">Melhores resultados: ${bt.melhores.slice(0, 10).map((m) => `jogo ${m.jogo} fez ${m.acertos} no concurso ${m.concurso}`).join(' · ')}</p>` : ''}
       <p class="alerta">Compare as colunas: o desempenho histórico de qualquer estratégia fica estatisticamente igual ao de jogos aleatórios. O passado não prevê o próximo sorteio.</p></div>`;
@@ -795,7 +795,7 @@ function renderConferidor(main, cfg) {
     if (!jogos.length) return toast('Nenhum jogo válido');
     jogos.forEach((j) => { j.custo = custoJogo(cfg, j); });
     const bt = backtest(cfg, jogos, sorteios);
-    $('#c-res').innerHTML = `${avisoIgnoradas(ignoradas)}<h3>Seus jogos em ${int(bt.concursos)} concursos</h3><table><tbody>${bt.linhas.map((l) => `<tr><td>${l.rotulo}</td><td class="n">${int(l.vezes)} vez(es)</td></tr>`).join('')}</tbody></table>
+    $('#c-res').innerHTML = `${avisoIgnoradas(ignoradas)}<h3>Seus jogos em ${int(bt.concursos)} concursos</h3><div class="rolagem"><table><tbody>${bt.linhas.map((l) => `<tr><td>${l.rotulo}</td><td class="n">${int(l.vezes)} vez(es)</td></tr>`).join('')}</tbody></table></div>
       ${bt.melhores.length ? `<p class="fraco">Destaques: ${bt.melhores.slice(0, 15).map((m) => `jogo ${m.jogo} → ${m.acertos} no ${m.concurso}`).join(' · ')}</p>` : '<p class="fraco">Nenhum acerto nas faixas principais.</p>'}`;
   };
   if (txt) conferir();
