@@ -4,7 +4,11 @@ import { LOTERIAS } from './config.js';
 export const OFICIAL = 'https://servicebus2.caixa.gov.br/portaldeloterias/api';
 export const ESPELHO = 'https://loteriascaixa-api.herokuapp.com/api';
 
-const nums = (a) => (Array.isArray(a) ? a.map((x) => parseInt(x, 10)).filter((x) => !Number.isNaN(x)) : null);
+// lista vazia vira null: é assim que a tela sabe que a loteria não tem aquele campo
+const nums = (a) => {
+  const v = Array.isArray(a) ? a.map((x) => parseInt(x, 10)).filter((x) => !Number.isNaN(x)) : [];
+  return v.length ? v : null;
+};
 const limpa = (s) => {
   if (typeof s !== 'string') return null;
   const v = s.replace(/\u0000/g, '').trim();

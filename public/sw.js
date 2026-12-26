@@ -1,5 +1,5 @@
 // Service worker: app funciona offline e guarda os últimos dados baixados.
-const VERSAO = 'lp-v3';
+const VERSAO = 'lp-v4';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/app.js', 'js/config.js', 'js/stats.js', 'js/generator.js', 'js/budget.js', 'js/data.js', 'js/normaliza.js', 'js/cobertura.js', 'js/conferir.js', 'js/backup.js',
