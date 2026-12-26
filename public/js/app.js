@@ -242,8 +242,8 @@ function renderPainel(main) {
       <div class="cabeca"><h3>${l.nome}</h3>${s.acumulou ? '<span class="etiqueta acum">Acumulou</span>' : '<span class="etiqueta saiu">Teve ganhador</span>'}</div>
       <div class="fraco">Concurso ${s.concurso} · ${esc(s.data)}${u.offline ? ' · <b>dados salvos</b>' : ''}</div>
       <div class="bolas" style="margin-top:8px">${dez}</div>
-      ${s.dezenas2 ? `<div class="bolas" style="margin-top:6px">${bolas(s.dezenas2, { peq: true })}</div>` : ''}
-      ${s.trevos ? `<div class="bolas" style="margin-top:6px">${bolas(s.trevos, { peq: true, trevos: true })}</div>` : ''}
+      ${s.dezenas2?.length ? `<div class="bolas" style="margin-top:6px">${bolas(s.dezenas2, { peq: true })}</div>` : ''}
+      ${s.trevos?.length ? `<div class="bolas" style="margin-top:6px">${bolas(s.trevos, { peq: true, trevos: true })}</div>` : ''}
       ${s.time || s.mes ? `<div class="fraco" style="margin-top:6px">${s.time ? '⚽ ' + esc(nomeExtra(s.time)) : '📅 ' + esc(s.mes)}</div>` : ''}
       <div class="premio">${brlCurto(m.valorEstimadoProximoConcurso)}</div>
       <div class="fraco">Estimativa do concurso ${m.proximoConcurso ?? '—'} · ${esc(m.dataProximoConcurso || '')}</div>
@@ -312,9 +312,9 @@ function renderResultados(main, cfg) {
           </div>
         </div>
         <div class="bolas">${cfg.colunasSS ? s.dezenas.map((d) => `<span class="bola">${d}</span>`).join('') : bolas(s.dezenas)}</div>
-        ${s.ordem && !cfg.colunasSS ? `<p class="fraco">Ordem do sorteio: ${s.ordem.map(pad).join(' · ')}</p>` : ''}
-        ${s.dezenas2 ? `<p class="fraco" style="margin-bottom:4px">2º sorteio</p><div class="bolas">${bolas(s.dezenas2)}</div>` : ''}
-        ${s.trevos ? `<p class="fraco" style="margin-bottom:4px">Trevos</p><div class="bolas">${bolas(s.trevos, { trevos: true })}</div>` : ''}
+        ${s.ordem?.length && !cfg.colunasSS ? `<p class="fraco">Ordem do sorteio: ${s.ordem.map(pad).join(' · ')}</p>` : ''}
+        ${s.dezenas2?.length ? `<p class="fraco" style="margin-bottom:4px">2º sorteio</p><div class="bolas">${bolas(s.dezenas2)}</div>` : ''}
+        ${s.trevos?.length ? `<p class="fraco" style="margin-bottom:4px">Trevos</p><div class="bolas">${bolas(s.trevos, { trevos: true })}</div>` : ''}
         ${s.time ? `<p>⚽ Time do Coração: <b>${esc(nomeExtra(s.time))}</b></p>` : ''}
         ${s.mes ? `<p>📅 Mês de Sorte: <b>${esc(s.mes)}</b></p>` : ''}
         <p>${s.acumulou ? '<span class="etiqueta acum">Acumulou</span>' : '<span class="etiqueta saiu">Teve ganhador</span>'} ${s.local ? `<span class="fraco">· ${esc(s.local)}</span>` : ''}</p>

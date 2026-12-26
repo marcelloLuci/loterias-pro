@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { montarBackup, lerBackup, juntar } from '../public/js/backup.js';
 import { atualizar } from '../tools/atualizar-dados.mjs';
-import { OFICIAL } from '../public/js/normaliza.js';
+import { OFICIAL, normalizaOficial } from '../public/js/normaliza.js';
 
 test('backup: vai e volta, inclusive com BOM', () => {
   const jogo = { dezenas: [1, 2, 3, 4, 5, 6], concurso: 3100, criado: 1, custo: 6 };
@@ -61,4 +61,10 @@ test('atualização: espelho fora do ar não impede, e rateio salvo não se perd
 
 test('atualização: +Milionária sem trevos não entra no histórico', async () => {
   await assert.rejects(atualizar('maismilionaria', { meta: {}, sorteios: [] }, async () => caixa(1, [1, 2, 3, 4, 5, 6])), /incompleto/);
+});
+
+test('lista vazia da Caixa não vira campo de trevos ou 2º sorteio', () => {
+  const s = normalizaOficial({ ...caixa(1, [1, 2, 3, 4, 5, 6]), trevosSorteados: [], listaDezenasSegundoSorteio: [] }, 'megasena');
+  assert.equal(s.trevos, null);
+  assert.equal(s.dezenas2, null);
 });
