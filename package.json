@@ -1,0 +1,15 @@
+{
+  "name": "loterias-pro",
+  "version": "1.0.0",
+  "description": "Central de estatísticas, geração e conferência de jogos das Loterias Caixa",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "exportar": "node tools/exportar-dados.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

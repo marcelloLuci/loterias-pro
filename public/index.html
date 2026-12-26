@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Loterias PRO</title>
+  <meta name="theme-color" content="#1a7a55">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="description" content="Resultados oficiais, estatísticas, gerador e orçamento para as Loterias Caixa">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topo">
+    <div class="marca">
+      <span class="logo">L</span>
+      <div>
+        <strong>Loterias PRO</strong>
+        <small id="status-fonte"><span class="ponto"></span> conectando à Caixa…</small>
+      </div>
+    </div>
+    <nav class="secoes" id="secoes">
+      <button data-secao="painel" class="ativo">Painel</button>
+      <button data-secao="orcamento">💰 Orçamento</button>
+      <button data-secao="resultados">Resultados</button>
+      <button data-secao="estatisticas">Estatísticas</button>
+      <button data-secao="gerador">Gerador</button>
+      <button data-secao="fechamento">Fechamento</button>
+      <button data-secao="conferidor">Conferidor</button>
+      <button data-secao="meus">Meus jogos</button>
+      <button data-secao="noticias">Notícias</button>
+    </nav>
+    <button class="btn peq prim" id="btn-instalar" hidden>📲 Instalar app</button>
+    <button class="tema" id="btn-tema" title="Alternar tema">◐</button>
+  </header>
+
+  <div class="seletor" id="seletor-loteria"></div>
+
+  <main id="conteudo"></main>
+
+  <footer class="rodape">
+    <p><strong>Jogue com responsabilidade · proibido para menores de 18 anos.</strong>
+      Sorteios de loteria são eventos aleatórios e independentes: nenhum método, estatística ou palpite aumenta a
+      probabilidade de acerto. Este sistema ajuda a organizar, equilibrar, conferir e entender seus jogos.
+      Dados: API oficial das Loterias Caixa. Apostas oficiais somente em
+      <a href="https://www.loteriasonline.caixa.gov.br" target="_blank" rel="noopener">loteriasonline.caixa.gov.br</a>
+      ou nas lotéricas.</p>
+  </footer>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
